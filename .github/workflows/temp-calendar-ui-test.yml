@@ -14,14 +14,95 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect live saveDetails binding
+      - uses: actions/checkout@v6
+      - run: npm install --no-save playwright@1.55.0
+      - name: Wait for Cloudflare deploy
+        run: sleep 25
+      - name: Test fixed define-date flow and restore
         run: |
-          curl -fsS https://centraladapta.febredearte.workers.dev/ -o /tmp/central.html
-          python - <<'PY'
-          import pathlib,re
-          s=pathlib.Path('/tmp/central.html').read_text()
-          for pat in [r'saveDetails[^\n]{0,300}addEventListener', r'addEventListener[^\n]{0,300}saveDetails', r'getElementById\("saveDetails"\)', r'querySelector\([^\n]{0,100}saveDetails']:
-              print("\nPATTERN",pat)
-              for m in list(re.finditer(pat,s))[:10]:
-                  print(s[max(0,m.start()-900):min(len(s),m.end()+1400)])
-          PY
+          node --input-type=module <<'EOF'
+          import { chromium } from 'playwright';
+          import { execSync } from 'node:child_process';
+          const POST_ID='post-35';
+          const TEST_DATE='2026-12-18';
+          const executablePath=execSync("command -v google-chrome || command -v google-chrome-stable || command -v chromium",{encoding:'utf8'}).trim();
+          const browser=await chromium.launch({headless:true,executablePath,args:['--no-sandbox']});
+          const page=await browser.newPage({viewport:{width:1440,height:1200}});
+          const pageErrors=[]; const consoleErrors=[];
+          page.on('pageerror',e=>pageErrors.push(e.message));
+          page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text())});
+
+          let original=null;
+          const result={};
+          try{
+            await page.goto('https://centraladapta.febredearte.workers.dev',{waitUntil:'networkidle',timeout:60000});
+            await page.waitForFunction(()=>document.documentElement.dataset.centralState==='ready',{timeout:30000});
+
+            original=await page.evaluate(async id=>{
+              const r=await (await fetch('/api/shared-state',{cache:'no-store'})).json();
+              return structuredClone(r.state.items[id]);
+            },POST_ID);
+            if(!original) throw new Error('missing_test_item');
+
+            await page.locator('#currentUser').selectOption('Giulia');
+            await page.locator('[data-page="calendar"]').first().click();
+            await page.waitForTimeout(700);
+
+            const defineButton=page.locator(`[data-open-source="post"][data-open-id="${POST_ID}"]`);
+            if(await defineButton.count()!==1) throw new Error('define_date_button_missing');
+            await defineButton.click();
+            await page.waitForTimeout(300);
+
+            result.drawerOpened=await page.locator('#detailsDrawer.active').count()===1;
+            result.saveHasDataClose=await page.locator('#saveDetails').getAttribute('data-close');
+            result.dateBefore=await page.locator('#detailDate').inputValue();
+
+            await page.locator('#detailDate').fill(TEST_DATE);
+            await page.locator('#saveDetails').click();
+            await page.waitForTimeout(2500);
+
+            result.afterSave=await page.evaluate(async id=>{
+              const r=await (await fetch('/api/shared-state',{cache:'no-store'})).json();
+              return {revision:r.revision,item:structuredClone(r.state.items[id])};
+            },POST_ID);
+
+            result.calendar=await page.evaluate(({id,date})=>{
+              if(typeof syncFullCalendar==='function') syncFullCalendar();
+              const events=typeof fullCalendarInstance?.getEvents==='function'?fullCalendarInstance.getEvents():[];
+              const byId=events.find(e=>String(e.id)===id || e.extendedProps?.postId===id || e.extendedProps?.id===id);
+              const byTitle=events.find(e=>(e.title||'').includes('Como saber de onde veio')&&(e.startStr||'').slice(0,10)===date);
+              const event=byId||byTitle;
+              return {found:!!event,date:event?.startStr?.slice(0,10)||null,title:event?.title||null};
+            },{id:POST_ID,date:TEST_DATE});
+
+            result.persisted=result.afterSave.item?.date===TEST_DATE;
+            result.calendarVisible=result.calendar.found&&result.calendar.date===TEST_DATE;
+            result.pageErrors=pageErrors;
+            result.consoleErrors=consoleErrors;
+            result.ok=result.drawerOpened&&result.saveHasDataClose===null&&result.persisted&&result.calendarVisible&&pageErrors.length===0;
+          } finally {
+            if(original){
+              result.restoreResponse=await page.evaluate(async({id,original})=>{
+                const response=await fetch('/api/shared-state',{
+                  method:'PATCH',
+                  headers:{'content-type':'application/json'},
+                  body:JSON.stringify({
+                    area:'Teste interno · calendário',
+                    declaredBy:'Teste interno',
+                    patches:[{path:['items',id],value:original,remove:false}]
+                  })
+                });
+                return {status:response.status,body:await response.json()};
+              },{id:POST_ID,original});
+              await page.waitForTimeout(700);
+              const finalItem=await page.evaluate(async id=>{
+                const r=await (await fetch('/api/shared-state',{cache:'no-store'})).json();
+                return r.state.items[id];
+              },POST_ID);
+              result.restored=JSON.stringify(finalItem)===JSON.stringify(original);
+            }
+            console.log(JSON.stringify(result,null,2));
+            await browser.close();
+          }
+          if(!result.ok||!result.restored)process.exit(1);
+          EOF
