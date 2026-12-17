@@ -14,49 +14,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - run: npm install --no-save playwright@1.55.0
-      - name: Trace save-details layers and restore
+      - name: Inspect live saveDetails binding
         run: |
-          node --input-type=module <<'EOF'
-          import { chromium } from 'playwright';
-          import { execSync } from 'node:child_process';
-          const ID='post-35', DATE='2026-12-18';
-          const executablePath=execSync("command -v google-chrome || command -v google-chrome-stable || command -v chromium",{encoding:'utf8'}).trim();
-          const browser=await chromium.launch({headless:true,executablePath,args:['--no-sandbox']});
-          const page=await browser.newPage();
-          await page.goto('https://centraladapta.febredearte.workers.dev',{waitUntil:'networkidle',timeout:60000});
-          await page.waitForFunction(()=>document.documentElement.dataset.centralState==='ready',{timeout:30000});
-          const original=await page.evaluate(async id=>(await (await fetch('/api/shared-state',{cache:'no-store'})).json()).state.items[id],ID);
-          const result={};
-          try{
-            await page.locator('[data-page="calendar"]').first().click();
-            await page.waitForTimeout(500);
-            await page.locator(`[data-open-source="post"][data-open-id="${ID}"]`).click();
-            await page.locator('#detailDate').fill(DATE);
-            result.beforeClick=await page.evaluate(id=>({
-              runtime:structuredClone(state.items[id]),
-              local:JSON.parse(localStorage.getItem('central_adapta_v40')||'{}').items?.[id]
-            }),ID);
-            await page.locator('#saveDetails').click();
-            await page.waitForTimeout(100);
-            result.after100ms=await page.evaluate(id=>({
-              drawerActive:document.getElementById('detailsDrawer').classList.contains('active'),
-              runtime:structuredClone(state.items[id]),
-              local:JSON.parse(localStorage.getItem('central_adapta_v40')||'{}').items?.[id]
-            }),ID);
-            await page.waitForTimeout(3000);
-            result.after3s=await page.evaluate(async id=>({
-              runtime:structuredClone(state.items[id]),
-              local:JSON.parse(localStorage.getItem('central_adapta_v40')||'{}').items?.[id],
-              remote:(await (await fetch('/api/shared-state',{cache:'no-store'})).json()).state.items[id]
-            }),ID);
-          } finally {
-            await page.evaluate(async({id,original})=>{
-              await fetch('/api/shared-state',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({declaredBy:'Teste interno',area:'Teste interno · calendário',patches:[{path:['items',id],value:original,remove:false}]})});
-            },{id:ID,original});
-            await page.waitForTimeout(500);
-          }
-          console.log(JSON.stringify(result,null,2));
-          await browser.close();
-          EOF
+          curl -fsS https://centraladapta.febredearte.workers.dev/ -o /tmp/central.html
+          python - <<'PY'
+          import pathlib,re
+          s=pathlib.Path('/tmp/central.html').read_text()
+          for pat in [r'saveDetails[^\n]{0,300}addEventListener', r'addEventListener[^\n]{0,300}saveDetails', r'getElementById\("saveDetails"\)', r'querySelector\([^\n]{0,100}saveDetails']:
+              print("\nPATTERN",pat)
+              for m in list(re.finditer(pat,s))[:10]:
+                  print(s[max(0,m.start()-900):min(len(s),m.end()+1400)])
+          PY
