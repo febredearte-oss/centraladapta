@@ -14,29 +14,28 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect live central saves
+      - name: Cross-check Giulia logs with current D1 state
         run: |
           set -euo pipefail
-          echo "=== ACTIVITY LOGS ==="
           curl -fsS https://centraladapta.febredearte.workers.dev/api/activity-logs -o /tmp/logs.json
-          node <<'NODE'
-          const fs=require('fs');
-          const raw=JSON.parse(fs.readFileSync('/tmp/logs.json','utf8'));
-          const arr=Array.isArray(raw)?raw:(raw.logs||raw.activity||raw.results||[]);
-          const giu=arr.filter(x=>/giulia|giu/i.test(JSON.stringify(x)));
-          console.log(JSON.stringify({total:arr.length,giuliaCount:giu.length,giuliaRecent:giu.slice(-20)},null,2));
-          NODE
-          echo "=== SHARED STATE ==="
           curl -fsS https://centraladapta.febredearte.workers.dev/api/shared-state -o /tmp/state.json
           node <<'NODE'
           const fs=require('fs');
-          const r=JSON.parse(fs.readFileSync('/tmp/state.json','utf8'));
-          const s=r.state||{};
+          const raw=JSON.parse(fs.readFileSync('/tmp/logs.json','utf8'));
+          const stateWrap=JSON.parse(fs.readFileSync('/tmp/state.json','utf8'));
+          const state=stateWrap.state||{};
+          const arr=Array.isArray(raw)?raw:(raw.logs||raw.activity||raw.results||[]);
+          const giu=arr.filter(x=>/^giulia$/i.test(String(x.declared_by||'')))
+            .sort((a,b)=>String(b.changed_at||'').localeCompare(String(a.changed_at||'')));
+          const latest=giu.slice(0,12);
+          const touched=[...new Set(latest.map(x=>/^items\.([^\.]+)/.exec(x.field_path||'')?.[1]).filter(Boolean))];
+          const currentItems=Object.fromEntries(touched.map(id=>[id,state.items?.[id]||null]));
           console.log(JSON.stringify({
-            revision:r.revision,
-            updatedAt:r.updatedAt,
-            updatedBy:r.updatedBy,
-            catalogCount:(s.contentCatalog||[]).length,
-            itemsCount:Object.keys(s.items||{}).length
+            revision:stateWrap.revision,
+            updatedAt:stateWrap.updatedAt,
+            updatedBy:stateWrap.updatedBy,
+            giuliaLogCount:giu.length,
+            latestGiulia:latest,
+            currentItems
           },null,2));
           NODE
