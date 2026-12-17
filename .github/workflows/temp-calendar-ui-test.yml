@@ -1,0 +1,46 @@
+name: TEMP Calendar UI Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/temp-calendar-ui-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: npm install --no-save playwright@1.55.0
+      - name: Inspect and test scheduling flow
+        run: |
+          node --input-type=module <<'EOF'
+          import { chromium } from 'playwright';
+          import { execSync } from 'node:child_process';
+          const executablePath=execSync("command -v google-chrome || command -v google-chrome-stable || command -v chromium",{encoding:'utf8'}).trim();
+          const browser=await chromium.launch({headless:true,executablePath,args:['--no-sandbox']});
+          const page=await browser.newPage({viewport:{width:1440,height:1200}});
+          const errors=[];
+          page.on('pageerror',e=>errors.push(e.message));
+          await page.goto('https://centraladapta.febredearte.workers.dev',{waitUntil:'networkidle',timeout:60000});
+          await page.waitForFunction(()=>document.documentElement.dataset.centralState==='ready',{timeout:30000});
+          await page.locator('[data-page="contents"]').first().click();
+          await page.waitForTimeout(800);
+          const inspect=await page.evaluate(()=>{
+            const article=document.querySelector('[data-post="post-35"]');
+            return {
+              article:article?.outerHTML?.slice(0,8000)||null,
+              stageOptions:[...document.querySelectorAll('[data-stage="post-35"] option')].map(o=>({value:o.value,text:o.textContent})),
+              detailButtons:[...document.querySelectorAll('[data-details="post-35"]')].map(el=>({tag:el.tagName,text:el.textContent,className:el.className})),
+              dateInput:document.getElementById('detailDate')?.outerHTML||null,
+              saveDetail:[...document.querySelectorAll('button')].filter(b=>/Salvar alterações/i.test(b.textContent||'')).map(b=>({id:b.id,className:b.className,outer:b.outerHTML}))
+            };
+          });
+          console.log('INSPECT '+JSON.stringify(inspect,null,2));
+          await browser.close();
+          if(errors.length) { console.log(errors); process.exit(1); }
+          EOF
