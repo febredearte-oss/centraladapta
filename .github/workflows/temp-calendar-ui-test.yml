@@ -34,9 +34,7 @@ jobs:
           let original=null;
           let result={};
           try{
-            await page.goto('https://centraladapta.febredearte-oss.workers.dev',{waitUntil:'networkidle',timeout:60000}).catch(async()=>{
-              await page.goto('https://centraladapta.febredearte.workers.dev',{waitUntil:'networkidle',timeout:60000});
-            });
+            await page.goto('https://centraladapta.febredearte.workers.dev',{waitUntil:'networkidle',timeout:60000});
             await page.waitForFunction(()=>document.documentElement.dataset.centralState==='ready',{timeout:30000});
 
             original=await page.evaluate(async id=>{
