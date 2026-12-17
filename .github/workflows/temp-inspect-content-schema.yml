@@ -1,0 +1,29 @@
+name: TEMP Inspect Content Schema
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/temp-inspect-content-schema.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect live central content schema
+        run: |
+          curl -fsS https://centraladapta.febredearte.workers.dev/api/shared-state -o /tmp/state.json
+          node <<'NODE'
+          const s=require('/tmp/state.json');
+          const st=s.state||{};
+          console.log(JSON.stringify({
+            revision:s.revision,
+            contentCatalogCount:Array.isArray(st.contentCatalog)?st.contentCatalog.length:null,
+            contentCatalogSample:(st.contentCatalog||[]).slice(0,3),
+            itemSample:Object.fromEntries(Object.entries(st.items||{}).slice(0,3)),
+            keys:Object.keys(st)
+          },null,2));
+          NODE
