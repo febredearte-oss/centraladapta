@@ -1,0 +1,42 @@
+name: TEMP Check Giulia Saves
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/temp-check-giulia-saves.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect live central saves
+        run: |
+          set -euo pipefail
+          echo "=== ACTIVITY LOGS ==="
+          curl -fsS https://centraladapta.febredearte.workers.dev/api/activity-logs -o /tmp/logs.json
+          node <<'NODE'
+          const fs=require('fs');
+          const raw=JSON.parse(fs.readFileSync('/tmp/logs.json','utf8'));
+          const arr=Array.isArray(raw)?raw:(raw.logs||raw.activity||raw.results||[]);
+          const giu=arr.filter(x=>/giulia|giu/i.test(JSON.stringify(x)));
+          console.log(JSON.stringify({total:arr.length,giuliaCount:giu.length,giuliaRecent:giu.slice(-20)},null,2));
+          NODE
+          echo "=== SHARED STATE ==="
+          curl -fsS https://centraladapta.febredearte.workers.dev/api/shared-state -o /tmp/state.json
+          node <<'NODE'
+          const fs=require('fs');
+          const r=JSON.parse(fs.readFileSync('/tmp/state.json','utf8'));
+          const s=r.state||{};
+          console.log(JSON.stringify({
+            revision:r.revision,
+            updatedAt:r.updatedAt,
+            updatedBy:r.updatedBy,
+            catalogCount:(s.contentCatalog||[]).length,
+            itemsCount:Object.keys(s.items||{}).length
+          },null,2));
+          NODE
