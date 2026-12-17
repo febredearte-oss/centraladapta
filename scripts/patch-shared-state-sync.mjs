@@ -57,7 +57,14 @@ const script=`<script id="${marker}">
   }
   function actor(){
     let value=(sessionStorage.getItem(ACTOR_KEY)||sessionStorage.getItem(LEGACY_ACTOR_KEY)||"").trim();
-    if(value){sessionStorage.setItem(ACTOR_KEY,value);sessionStorage.setItem(LEGACY_ACTOR_KEY,value);return value}
+    if(!value){
+      value=String(document.getElementById("currentUser")?.value||localStorage.getItem("central_adapta_user")||"").trim();
+    }
+    if(value){
+      sessionStorage.setItem(ACTOR_KEY,value);
+      sessionStorage.setItem(LEGACY_ACTOR_KEY,value);
+      return value;
+    }
     value=(window.prompt("Quem está registrando esta alteração?\\n\\nIsso serve apenas para o log da Central — não é login.")||"").trim();
     if(value){sessionStorage.setItem(ACTOR_KEY,value);sessionStorage.setItem(LEGACY_ACTOR_KEY,value)}
     return value;
@@ -181,6 +188,15 @@ const script=`<script id="${marker}">
   };
 
   document.addEventListener("focusout",()=>setTimeout(tryPending,80),true);
+  document.addEventListener("change",event=>{
+    if(event.target?.id!=="currentUser")return;
+    const value=String(event.target.value||"").trim();
+    if(value){
+      localStorage.setItem("central_adapta_user",value);
+      sessionStorage.setItem(ACTOR_KEY,value);
+      sessionStorage.setItem(LEGACY_ACTOR_KEY,value);
+    }
+  },true);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
   window.__adaptaDeclaredActor={
     get:()=>sessionStorage.getItem(ACTOR_KEY)||sessionStorage.getItem(LEGACY_ACTOR_KEY)||"",
